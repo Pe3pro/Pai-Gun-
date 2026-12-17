@@ -43,12 +43,13 @@
 
   function render() {
     var r = parseHash();
-    if (!PG.lang && r.name !== 'booking' && r.name !== 'admin') r.name = 'lang';
+    if (!PG.lang && r.name !== 'booking' && r.name !== 'admin' && r.name !== 'find') r.name = 'lang';
     if (!r.name) r.name = 'home';
     document.documentElement.lang = PG.lang || 'en';
     document.getElementById('langCode').textContent = (PG.lang || 'en').toUpperCase();
     document.body.dataset.screen = r.name;
     document.getElementById('modeBanner').textContent = t('localMode');
+    var nav = document.getElementById('navFind'); if (nav) nav.textContent = t('myBooking');
     var fn = SCREENS[r.name] || SCREENS.home;
     var out = fn(r);
     if (out && typeof out.then === 'function') {
@@ -169,7 +170,9 @@
     var id = r.arg, token = r.query.t || myBookings()[id];
     return PG.store.get(id, token).then(function (b) {
       if (!b || (PG.store.mode === 'local' && token && b.token !== token)) {
-        return '<section class="pad stack"><p class="card">' + t('notFound') + '</p><button class="btn" data-action="newBooking">' + t('newBooking') + '</button></section>';
+        return '<section class="pad stack"><p class="card">' + t('notFound') + '</p>' +
+          '<button class="btn" data-action="go" data-to="find">' + t('findLink') + '</button>' +
+          '<button class="btn btn-outline" data-action="newBooking">' + t('newBooking') + '</button></section>';
       }
       if (token) rememberMine(b);
       if (!PG.lang && b.lang) setLang(b.lang, true);
@@ -195,6 +198,7 @@
           .map(function (row) { return '<div class="row between"><span class="muted">' + esc(row[0]) + '</span><span class="strong right">' + esc(row[1]) + '</span></div>'; }).join('') +
         '</div>';
 
+      if (PG.store.mode !== 'local' && b.status === 'pending') html += '<p class="card small">' + ICON.mail + ' ' + esc(t('emailCheck', { email: b.email })) + '</p>';
       var mail = PG.email.latestFor(b.id);
       if (mail) {
         html += '<button class="btn btn-outline" data-action="toggleEmail">' + ICON.mail + ' ' + (ui.showEmail ? t('hideEmail') : t('viewEmail')) + '</button>';
@@ -205,6 +209,19 @@
       html += '<button class="btn" data-action="newBooking">' + t('newBooking') + '</button></section>';
       return html;
     });
+  };
+
+  SCREENS.find = function () {
+    var f = ui.find || (ui.find = { id: '', email: draft.email || '', err: '' });
+    return '<section class="pad stack">' + back('home') + '<h2>' + t('findTitle') + '</h2><p class="small muted">' + t('findSub') + '</p>' +
+      '<form id="findForm" class="stack" novalidate>' +
+        '<label class="field"><span class="label">' + t('bookingIdField') + '</span><input class="input" name="bookingId" autocomplete="off" autocapitalize="characters" placeholder="PG-1234" value="' + esc(f.id) + '"></label>' +
+        '<label class="field"><span class="label">' + t('email') + '</span><input class="input" name="email" type="email" autocomplete="email" value="' + esc(f.email) + '"></label>' +
+        (f.err ? '<p class="err" role="alert">' + t(f.err) + '</p>' : '') +
+        '<button class="btn" type="submit">' + t('findBtn') + '</button>' +
+      '</form>' +
+      (PG.store.mode === 'local' ? '<p class="small muted">' + t('findLocalNote') + '</p>' : '') +
+      '</section>';
   };
 
   SCREENS.admin = function () {
@@ -341,6 +358,15 @@
         saveDraft(); ui.showEmail = false; ui.copied = false;
         go('booking/' + b.id);
       }).catch(function (er) { draft.err = er.message; btn.disabled = false; render(); });
+    }
+    if (e.target.id === 'findForm') {
+      var ff = new FormData(e.target), fbtn = e.target.querySelector('button[type=submit]');
+      ui.find = { id: String(ff.get('bookingId') || ''), email: String(ff.get('email') || ''), err: '' };
+      fbtn.disabled = true;
+      PG.booking.lookup(ui.find.id, ui.find.email).then(function (b) {
+        rememberMine(b); ui.find = null; ui.showEmail = false;
+        go('booking/' + encodeURIComponent(b.id) + '?t=' + encodeURIComponent(b.token || ''));
+      }).catch(function (er) { ui.find.err = er.message; render(); });
     }
     if (e.target.id === 'adminLogin') {
       var fd = new FormData(e.target);

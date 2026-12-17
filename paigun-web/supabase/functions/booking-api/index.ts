@@ -1,10 +1,12 @@
 // Supabase Edge Function: booking-api
-// Public actions (token-protected): create, get, update (contacted | customer cancel)
+// Public actions: create, get (id + token), lookup (id + email -> token), update (contacted | customer cancel)
 // Owner actions (JWT app_metadata.role = 'owner'): admin_list, update (confirm/cancel/contacted/reconfirm)
 // Emails via Resend when RESEND_API_KEY is set, otherwise logged as 'skipped'.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const SITE_URL = Deno.env.get("SITE_URL") ?? "http://localhost:5500";
+// Page that serves the app. Email links are SITE_URL + "#/booking/..." so it may end in "/" or ".html".
+const RAW_SITE_URL = Deno.env.get("SITE_URL") ?? "http://localhost:5500/";
+const SITE_URL = /(\/|\.html)$/.test(RAW_SITE_URL) ? RAW_SITE_URL : RAW_SITE_URL + "/";
 const cors = {
   "Access-Control-Allow-Origin": Deno.env.get("SITE_ORIGIN") ?? "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -20,6 +22,12 @@ const PLACES: Record<string, [number, number]> = {
   silom: [13.729, 100.534], ksr: [13.759, 100.497], palace: [13.750, 100.491], icon: [13.727, 100.510],
   jj: [13.800, 100.553], pattaya: [12.927, 100.877], ayut: [14.355, 100.568],
 };
+const PLACE_NAMES: Record<string, string> = {
+  bkk: "Suvarnabhumi Airport (BKK)", dmk: "Don Mueang Airport (DMK)", suk: "Sukhumvit – Asok", siam: "Siam Paragon",
+  silom: "Silom", ksr: "Khao San Road", palace: "Grand Palace", icon: "ICONSIAM", jj: "Chatuchak Weekend Market",
+  pattaya: "Pattaya (city hotels)", ayut: "Ayutthaya Historical Park",
+};
+const placeName = (id: string) => PLACE_NAMES[id] ?? id;
 function km(a: string, b: string) {
   const [la1, lo1] = PLACES[a], [la2, lo2] = PLACES[b], r = Math.PI / 180;
   const h = Math.sin((la2 - la1) * r / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin((lo2 - lo1) * r / 2) ** 2;
@@ -55,19 +63,28 @@ const BODY: Record<string, Record<string, string>> = {
   confirmed: { en: "Great news! Your driver has confirmed your trip.", th: "คนขับยืนยันทริปของคุณเรียบร้อยแล้ว", zh: "好消息！司机已确认您的行程。", es: "¡Buenas noticias! El conductor ha confirmado tu viaje." },
   cancelled: { en: "This booking has been cancelled.", th: "การจองนี้ถูกยกเลิกแล้ว", zh: "此预订已取消。", es: "Esta reserva se ha cancelado." },
 };
+const MANAGE: Record<string, string> = { en: "View or cancel my booking", th: "ดูหรือยกเลิกการจองของฉัน", zh: "查看或取消我的预订", es: "Ver o cancelar mi reserva" };
+const FIND_HINT: Record<string, string> = {
+  en: "Lost this link? Find your booking with booking no. {id} and this email address:",
+  th: "หาลิงก์ไม่เจอ? ค้นหาการจองด้วยเลข {id} และอีเมลนี้ได้ที่",
+  zh: "找不到链接？可用预订编号 {id} 和本邮箱查询：",
+  es: "¿Perdiste el enlace? Busca tu reserva con el n.º {id} y este correo en",
+};
 const esc = (s: string) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
 async function sendEmail(type: "request" | "confirmed" | "cancelled", r: any) {
   const L = r.lang in SUBJECT[type] ? r.lang : "en";
   const subject = SUBJECT[type][L].replace("{id}", r.id);
-  const manage = `${SITE_URL}/#/booking/${r.id}?t=${r.token}`;
+  const manage = `${SITE_URL}#/booking/${r.id}?t=${r.token}`;
+  const find = `${SITE_URL}#/find`;
   const driver = { line: Deno.env.get("DRIVER_LINE_OA") ?? "@paigun", wa: Deno.env.get("DRIVER_WHATSAPP") ?? "66800000000", wechat: Deno.env.get("DRIVER_WECHAT") ?? "paigun_driver" };
   const html = `<div style="font-family:sans-serif;max-width:520px">
     <h2 style="color:#1e5b4b">Pai-Gun</h2><p>Hi ${esc(r.customer_name)},</p><p>${BODY[type][L]}</p>
-    <div style="background:#f8f7f1;border-radius:10px;padding:12px"><b>${r.id}</b><br>${esc(r.from_place)} → ${esc(r.to_place)}<br>
+    <div style="background:#f8f7f1;border-radius:10px;padding:12px"><b>${r.id}</b><br>${esc(placeName(r.from_place))} → ${esc(placeName(r.to_place))}<br>
     ${r.travel_date} · ${String(r.pickup_time).slice(0, 5)} · ${r.vehicle} · ${r.pax} pax<br><b>฿${r.price_thb.toLocaleString("en-US")}</b> (pay the driver on the day)</div>
     ${type === "request" ? `<p><a href="https://line.me/R/ti/p/${encodeURIComponent(driver.line)}">LINE</a> · <a href="https://wa.me/${driver.wa}">WhatsApp</a> · WeChat ID: ${driver.wechat}</p>` : ""}
-    ${type !== "cancelled" ? `<p><a href="${manage}">View or cancel this booking</a></p>` : ""}</div>`;
+    ${type !== "cancelled" ? `<p><a href="${manage}" style="display:inline-block;background:#1e5b4b;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none">${MANAGE[L]}</a></p>` : ""}
+    <p style="color:#666;font-size:13px">${FIND_HINT[L].replace("{id}", r.id)} <a href="${find}">${find}</a></p></div>`;
 
   const key = Deno.env.get("RESEND_API_KEY");
   const log = { booking_id: r.id, type, to_email: r.customer_email } as any;
@@ -75,7 +92,7 @@ async function sendEmail(type: "request" | "confirmed" | "cancelled", r: any) {
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: Deno.env.get("EMAIL_FROM") ?? "Pai-Gun <booking@example.com>", to: r.customer_email, subject, html }),
+      body: JSON.stringify({ from: Deno.env.get("EMAIL_FROM") ?? "Pai-Gun <onboarding@resend.dev>", to: r.customer_email, subject, html }),
     });
     const j = await res.json();
     await db.from("email_log").insert({ ...log, status: res.ok ? "sent" : "failed", provider_id: j.id ?? null, error: res.ok ? null : JSON.stringify(j) });
@@ -122,6 +139,15 @@ Deno.serve(async (req) => {
     case "get": {
       const { data } = await db.from("bookings").select().eq("id", body.id).eq("token", body.token ?? "").maybeSingle();
       return data ? json({ booking: toClient(data) }) : json({ error: "Not found" }, 404);
+    }
+    case "lookup": {
+      // Guest "Find my booking": booking no. + the email used to book. Returns the token so the page can open it.
+      const id = String(body.id ?? "").trim().toUpperCase();
+      const email = String(body.email ?? "").trim().toLowerCase();
+      if (!/^PG-[0-9]{4,6}$/.test(id) || !email) return json({ error: "Not found" }, 404);
+      const { data } = await db.from("bookings").select().eq("id", id).maybeSingle();
+      if (!data || String(data.customer_email).trim().toLowerCase() !== email) return json({ error: "Not found" }, 404);
+      return json({ booking: toClient(data) });
     }
     case "update": {
       const owner = await isOwner(req);
