@@ -9,7 +9,7 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function tomorrow() { return new Date(Date.now() + 7 * 3600e3 + 86400e3).toISOString().slice(0, 10); }
+  function tomorrow() { return PG.booking.earliestDate(); }
   function freshDraft() {
     return { from: null, to: null, target: 'from', q: '', vehicle: 'sedan', date: tomorrow(), time: '09:00', pax: 2, name: '', email: '', phone: '', note: '', err: '' };
   }
@@ -130,13 +130,14 @@
       '<div class="row"><span class="dot dot-to"></span><span class="strong">' + esc(PG.placeName(B, PG.lang)) + '</span></div>' +
       '<div class="small muted">' + t('distance') + ': ' + t('approx') + ' ' + km + ' km</div></div>' +
       '<div class="stack-sm"><span class="label">' + t('vehicle') + '</span>' + veh + '</div>' +
-      '<div class="grid2"><label class="field"><span class="label">' + t('date') + '</span><input class="input" type="date" data-field="date" min="' + new Date().toISOString().slice(0, 10) + '" value="' + esc(draft.date) + '"></label>' +
+      '<div class="grid2"><label class="field"><span class="label">' + t('date') + '</span><input class="input" type="date" data-field="date" min="' + PG.booking.earliestDate() + '" value="' + esc(draft.date) + '"><span class="small muted">' + t('dateHint') + '</span></label>' +
       '<label class="field"><span class="label">' + t('time') + '</span><input class="input" type="time" data-field="time" value="' + esc(draft.time) + '"></label></div>' +
       '<div class="row between"><span class="label">' + t('pax') + '</span><div class="row stepper">' +
         '<button class="round" data-action="pax" data-d="-1" aria-label="-1">−</button><span class="strong" aria-live="polite">' + draft.pax + '</span>' +
         '<button class="round" data-action="pax" data-d="1" aria-label="+1">+</button></div></div>' +
       '<div class="price-box"><div class="row between baseline"><span class="muted">' + t('estPrice') + '</span><span class="price">' + baht(price) + '</span></div>' +
         '<p class="small muted">' + t('rate') + '</p><p class="note-warn">' + t('priceNote') + '</p></div>' +
+      (draft.err ? '<p class="err" role="alert">' + t(draft.err) + '</p>' : '') +
       '<button class="btn" data-action="toForm">' + t('next') + ' · ' + baht(price) + '</button></section>';
   };
 
@@ -177,12 +178,10 @@
       var links = PG.contact.links(b), msg = PG.contact.driverMessage(b);
       var html = '<section class="pad stack-lg">' +
         '<div class="status ' + s.cls + '"><span class="pill">' + t(s.label) + '</span><h2>' + t(s.title) + '</h2><p>' + t(s.sub) + '</p>' +
-        (b.status === 'cancelled' && b.cancelledBy === 'auto' ? '<p class="small">' + t('autoCancelled', { h: PG.config.contactWindowHours }) + '</p>' : '') +
         '<div><span class="small">' + t('bookingNo') + '</span><div class="booking-no">' + esc(b.id) + '</div></div></div>';
 
       if (b.status === 'pending') {
         html += '<div class="stack-sm"><h3>' + t('contactTitle') + '</h3><p class="small muted">' + t('contactSub') + '</p>' +
-          (b.contactDeadline ? '<p class="small muted">' + t('deadline') + ': <b>' + fmtTime(b.contactDeadline) + '</b></p>' : '') +
           '<a class="contact-btn" href="' + esc(links.line) + '" target="_blank" rel="noopener" data-action="contacted" data-ch="line"><span class="ic" style="background:#06c755">' + ICON.chat + '</span>LINE</a>' +
           '<button class="contact-btn" data-action="wechat"><span class="ic" style="background:#2a9d5c">' + ICON.chat + '</span>WeChat <span class="small muted">ID: ' + esc(links.wechatId) + '</span></button>' +
           (ui.copied ? '<p class="ok" role="status">' + esc(t('copied').replace('paigun_driver', links.wechatId)) + '</p>' : '') +
@@ -201,7 +200,8 @@
         html += '<button class="btn btn-outline" data-action="toggleEmail">' + ICON.mail + ' ' + (ui.showEmail ? t('hideEmail') : t('viewEmail')) + '</button>';
         if (ui.showEmail) html += '<div class="email"><div class="email-head"><span class="small">' + t('emailOutbox') + '</span><span>To: ' + esc(mail.to) + '</span><span class="strong">' + esc(mail.subject) + '</span></div><pre class="email-body">' + linkify(esc(mail.text)) + '</pre></div>';
       }
-      if (b.status !== 'cancelled') html += '<button class="btn btn-danger" data-action="cancelMine">' + t('cancelMine') + '</button>';
+      if (PG.booking.canCustomerCancel(b)) html += '<button class="btn btn-danger" data-action="cancelMine">' + t('cancelMine') + '</button>';
+      else if (b.status === 'confirmed') html += '<p class="small muted">' + t('confirmedCancelHint') + '</p>';
       html += '<button class="btn" data-action="newBooking">' + t('newBooking') + '</button></section>';
       return html;
     });
@@ -218,7 +218,7 @@
         (ui.loginErr ? '<p class="err" role="alert">' + esc(ui.loginErr) + '</p>' : '') +
         '<button class="btn" type="submit">' + t('login') + '</button></form></section>';
     }
-    return PG.booking.sweepExpired().then(function () { return PG.store.list(); }).then(function (rows) {
+    return PG.store.list().then(function (rows) {
       ui.adminRows = rows;
       var f = ui.adminFilter;
       var shown = rows.filter(function (b) { return f === 'all' || b.status === f; });
@@ -234,7 +234,7 @@
           '<span class="muted">' + esc(b.date) + ' · ' + esc(b.time) + ' · ' + t(b.vehicle) + ' · ' + b.pax + ' pax · ' + baht(b.price) + ' · ' + b.km + ' km</span>' +
           '<span class="muted">' + esc(b.name) + ' · <a href="tel:' + esc(b.phone) + '">' + esc(b.phone) + '</a> · ' + esc(b.email) + ' · ' + esc((b.lang || '').toUpperCase()) + '</span>' +
           (b.note ? '<span class="muted">“' + esc(b.note) + '”</span>' : '') +
-          (b.status === 'pending' ? '<span class="strong ' + (b.contacted ? 'green' : 'orange') + '">' + (b.contacted ? t('contacted') + (b.contactChannel ? ' (' + esc(b.contactChannel) + ')' : '') : t('notContacted') + ' · ' + t('deadline') + ' ' + fmtTime(b.contactDeadline)) + '</span>' : '') +
+          (b.status === 'pending' ? '<span class="strong ' + (b.contacted ? 'green' : 'orange') + '">' + (b.contacted ? t('contacted') + (b.contactChannel ? ' (' + esc(b.contactChannel) + ')' : '') : t('notContacted')) + '</span>' : '') +
           (b.status === 'pending' ? '<div class="grid2"><button class="btn btn-sm" data-action="adminConfirm" data-id="' + esc(b.id) + '">' + t('confirm') + '</button><button class="btn btn-sm btn-danger" data-action="adminCancel" data-id="' + esc(b.id) + '">' + t('cancel') + '</button></div>' +
             (!b.contacted ? '<button class="btn btn-sm btn-ghost" data-action="adminContacted" data-id="' + esc(b.id) + '">' + t('markContacted') + '</button>' : '') : '') +
           (b.status === 'confirmed' ? '<a class="btn btn-sm ' + (due ? '' : 'btn-outline') + '" target="_blank" rel="noopener" href="' + esc(PG.contact.reconfirmLink(b)) + '" data-action="reconfirm" data-id="' + esc(b.id) + '">' + (due ? t('reconfirmDue') : t('reconfirm')) + (b.reconfirmSentAt ? ' ✓' : '') + '</a>' +
@@ -249,10 +249,6 @@
   };
 
   function back(to) { return '<button class="back" data-action="go" data-to="' + to + '">← ' + t('back') + '</button>'; }
-  function fmtTime(iso) {
-    try { return new Date(iso).toLocaleString(PG.lang === 'zh' ? 'zh-CN' : PG.lang === 'th' ? 'th-TH' : PG.lang === 'es' ? 'es-ES' : 'en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
-    catch (e) { return iso; }
-  }
   function linkify(s) { return s.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>'); }
 
   function setLang(l, silent) {
@@ -289,7 +285,10 @@
       else if (draft.vehicle === 'sedan') { draft.vehicle = 'van'; draft.pax++; } // auto-upgrade to van
       saveDraft(); render();
     },
-    toForm: function () { draft.err = ''; go('form'); },
+    toForm: function () {
+      if (PG.booking.validate(Object.assign({}, draft, { name: 'x', email: 'x@x.x', phone: 'x' })) === 'errAdvance') { draft.err = 'errAdvance'; return render(); }
+      draft.err = ''; go('form');
+    },
     contacted: function (el) { if (ui.current) PG.booking.markContacted(ui.current, el.dataset.ch).then(function (b) { ui.current = b; }); return true; },
     wechat: function () {
       var b = ui.current; if (!b) return;
@@ -299,7 +298,7 @@
     },
     toggleEmail: function () { ui.showEmail = !ui.showEmail; render(); },
     cancelMine: function () {
-      var b = ui.current; if (!b || !confirm(t('cancelAsk'))) return;
+      var b = ui.current; if (!b || !PG.booking.canCustomerCancel(b) || !confirm(t('cancelAsk'))) return;
       PG.booking.cancel(b, 'customer').then(function () { ui.showEmail = true; render(); });
     },
     newBooking: function () { draft = Object.assign(freshDraft(), { name: draft.name, email: draft.email, phone: draft.phone }); saveDraft(); ui.showEmail = false; ui.copied = false; go('home'); },
@@ -366,10 +365,8 @@
     document.addEventListener('change', onInput);
     document.addEventListener('submit', onSubmit);
     window.addEventListener('hashchange', function () { ui.copied = false; render(); });
-    if (PG.store.mode === 'local') {
-      document.getElementById('modeBanner').hidden = false;
-      PG.booking.sweepExpired();
-    }
+    if (PG.store.mode === 'local') document.getElementById('modeBanner').hidden = false;
+    if (draft.date < PG.booking.earliestDate()) draft.date = PG.booking.earliestDate(); // stale saved draft
     render();
   };
   PG._esc = esc;

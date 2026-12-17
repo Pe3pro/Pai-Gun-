@@ -1,7 +1,6 @@
 -- Pai-Gun bookings (per-km transfer flow, agreed 2026-12-17)
--- Pending -> Confirmed (admin) | Cancelled (customer link / admin / auto: no contact in 2 h)
+-- Pending -> Confirmed (admin) | Cancelled (customer link while pending / admin). No auto-cancel.
 create extension if not exists pgcrypto;
-create extension if not exists pg_cron;
 
 create or replace function public.is_owner() returns boolean
 language sql stable set search_path = '' as $$
@@ -16,7 +15,7 @@ create table if not exists public.bookings (
   km               integer not null check (km > 0),
   vehicle          text not null check (vehicle in ('sedan','van')),
   price_thb        integer not null check (price_thb >= 0),
-  travel_date      date not null,
+  travel_date      date not null, -- at least 1 day ahead (Bangkok date), enforced in booking-api
   pickup_time      time not null,
   pax              smallint not null check (pax between 1 and 9),
   customer_name    text not null,
@@ -27,15 +26,14 @@ create table if not exists public.bookings (
   status           text not null default 'pending' check (status in ('pending','confirmed','cancelled')),
   contacted        boolean not null default false,
   contact_channel  text,
-  contact_deadline timestamptz not null default now() + interval '2 hours',
   confirmed_at     timestamptz,
   cancelled_at     timestamptz,
-  cancelled_by     text check (cancelled_by in ('customer','admin','auto')),
+  cancelled_by     text check (cancelled_by in ('customer','admin')),
   reconfirm_sent_at timestamptz,
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now()
 );
-create index if not exists bookings_status_idx on public.bookings (status, contact_deadline);
+create index if not exists bookings_status_idx on public.bookings (status);
 create index if not exists bookings_date_idx on public.bookings (travel_date);
 
 create table if not exists public.email_log (
@@ -59,14 +57,3 @@ create or replace function public.touch_updated_at() returns trigger language pl
 begin new.updated_at = now(); return new; end $$;
 drop trigger if exists bookings_touch on public.bookings;
 create trigger bookings_touch before update on public.bookings for each row execute function public.touch_updated_at();
-
--- Auto-cancel: pending + not contacted + past deadline. Runs every 5 minutes.
--- Cancellation emails for these rows are sent by the Edge Function (action 'sweep'), scheduled separately (see README).
-create or replace function public.auto_cancel_uncontacted() returns setof public.bookings
-language sql security definer set search_path = '' as $$
-  update public.bookings
-     set status = 'cancelled', cancelled_by = 'auto', cancelled_at = now()
-   where status = 'pending' and contacted = false and contact_deadline < now()
-  returning *;
-$$;
-revoke all on function public.auto_cancel_uncontacted() from public, anon, authenticated;

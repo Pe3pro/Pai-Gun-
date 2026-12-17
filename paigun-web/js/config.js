@@ -17,8 +17,8 @@
       roadFactor: 1.35,     // straight-line km x factor = estimated road km
       minDistanceKm: 3
     },
-    // Customer must message the driver within this window, or the booking auto-cancels
-    contactWindowHours: 2,
+    // Bookings must be made at least this many days ahead (Bangkok date). 1 = tomorrow at the earliest.
+    minDaysAhead: 1,
     // Driver contact channels (placeholders: replace with real IDs before launch)
     driver: {
       lineOaId: '@paigun',          // LINE Official Account ID (with @)

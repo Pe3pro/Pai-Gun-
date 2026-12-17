@@ -1,8 +1,10 @@
 /*
- * Booking lifecycle:
- *   create -> pending (customer must message driver within contactWindowHours)
- *   pending -> confirmed (admin, after chatting)          [email: confirmed]
- *   pending/confirmed -> cancelled (customer link / admin / auto) [email: cancelled]
+ * Booking lifecycle (no auto-cancel: every cancel is a manual button press):
+ *   create -> pending (customer messages the driver to confirm)   [email: request]
+ *   pending -> confirmed (admin, after chatting = deal with driver) [email: confirmed]
+ *   pending -> cancelled (customer link or admin)                  [email: cancelled]
+ *   confirmed -> cancelled (admin only; customer arranges it with the driver)
+ * Bookings must be made at least config.minDaysAhead days ahead (Bangkok date).
  */
 (function (PG) {
   var EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -18,10 +20,17 @@
     return Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
   }
 
+  // Bangkok (UTC+7) calendar date, YYYY-MM-DD, offset by `days`.
+  function bkkDate(days, now) {
+    return new Date((now || new Date()).getTime() + 7 * 3600e3 + (days || 0) * 86400e3).toISOString().slice(0, 10);
+  }
+  function earliestDate(now) { return bkkDate(PG.config.minDaysAhead, now); }
+
   // Returns an i18n error key, or null if valid.
-  function validate(d) {
+  function validate(d, now) {
     if (!d.from || !d.to) return 'errPick';
     if (d.from === d.to) return 'errSame';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') || d.date < earliestDate(now)) return 'errAdvance';
     if (!d.name.trim() || !d.email.trim() || !d.phone.trim()) return 'errReq';
     if (!EMAIL_RE.test(d.email.trim())) return 'errEmail';
     return null;
@@ -38,8 +47,7 @@
       date: d.date, time: d.time, pax: d.pax,
       name: d.name.trim(), email: d.email.trim(), phone: d.phone.trim(), note: (d.note || '').trim(),
       lang: PG.lang, status: 'pending', contacted: false, contactChannel: null,
-      createdAt: now.toISOString(),
-      contactDeadline: new Date(now.getTime() + PG.config.contactWindowHours * 3600e3).toISOString()
+      createdAt: now.toISOString()
     };
     return PG.store.create(b).then(function (saved) { PG.email.send('request', saved); return saved; });
   }
@@ -53,31 +61,21 @@
 
   var api = {
     validate: validate,
+    earliestDate: earliestDate,
     create: create,
     markContacted: function (b, channel) {
       if (b.contacted) return Promise.resolve(b);
       return transition(b, { contacted: true, contactChannel: channel || 'manual' });
     },
     confirm: function (b) { return transition(b, { status: 'confirmed', confirmedAt: new Date().toISOString() }, 'confirmed'); },
+    canCustomerCancel: function (b) { return b.status === 'pending'; },
     cancel: function (b, by) { return transition(b, { status: 'cancelled', cancelledBy: by, cancelledAt: new Date().toISOString() }, 'cancelled'); },
     markReconfirmSent: function (b) { return transition(b, { reconfirmSentAt: new Date().toISOString() }); },
 
-    isExpired: function (b, now) {
-      return b.status === 'pending' && !b.contacted && new Date(b.contactDeadline) < (now || new Date());
-    },
     // Trip is tomorrow (Bangkok date) and confirmed, reconfirm not yet sent.
     reconfirmDue: function (b, now) {
       if (b.status !== 'confirmed' || b.reconfirmSentAt) return false;
-      var d = new Date((now || new Date()).getTime() + 7 * 3600e3 + 86400e3); // UTC+7, +1 day
-      return b.date === d.toISOString().slice(0, 10);
-    },
-    // Local mode only. In Supabase mode a pg_cron job does this server-side.
-    sweepExpired: function () {
-      if (PG.store.mode !== 'local') return Promise.resolve([]);
-      return PG.store.list().then(function (rows) {
-        var due = rows.filter(function (b) { return api.isExpired(b); });
-        return Promise.all(due.map(function (b) { return api.cancel(b, 'auto'); }));
-      });
+      return b.date === bkkDate(1, now);
     }
   };
   PG.booking = api;

@@ -1,14 +1,13 @@
 // Supabase Edge Function: booking-api
 // Public actions (token-protected): create, get, update (contacted | customer cancel)
 // Owner actions (JWT app_metadata.role = 'owner'): admin_list, update (confirm/cancel/contacted/reconfirm)
-// Scheduled action (x-cron-secret header): sweep  -> auto-cancel + send cancellation emails
 // Emails via Resend when RESEND_API_KEY is set, otherwise logged as 'skipped'.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SITE_URL = Deno.env.get("SITE_URL") ?? "http://localhost:5500";
 const cors = {
   "Access-Control-Allow-Origin": Deno.env.get("SITE_ORIGIN") ?? "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -32,12 +31,16 @@ function fare(k: number, vehicle: string) {
   return Math.round(p / 10) * 10;
 }
 
+// Bookings must be made at least this many days ahead (Bangkok date, UTC+7)
+const MIN_DAYS_AHEAD = 1;
+const bkkDate = (days: number) => new Date(Date.now() + 7 * 3600e3 + days * 86400e3).toISOString().slice(0, 10);
+
 // DB row <-> client shape
 const toClient = (r: any) => r && ({
   id: r.id, token: r.token, from: r.from_place, to: r.to_place, km: r.km, vehicle: r.vehicle, price: r.price_thb,
   date: r.travel_date, time: String(r.pickup_time).slice(0, 5), pax: r.pax, name: r.customer_name, email: r.customer_email,
   phone: r.customer_phone, note: r.note, lang: r.lang, status: r.status, contacted: r.contacted, contactChannel: r.contact_channel,
-  contactDeadline: r.contact_deadline, confirmedAt: r.confirmed_at, cancelledAt: r.cancelled_at, cancelledBy: r.cancelled_by,
+confirmedAt: r.confirmed_at, cancelledAt: r.cancelled_at, cancelledBy: r.cancelled_by,
   reconfirmSentAt: r.reconfirm_sent_at, createdAt: r.created_at,
 });
 
@@ -48,7 +51,7 @@ const SUBJECT: Record<string, Record<string, string>> = {
   cancelled: { en: "Booking cancelled – {id}", th: "การจองถูกยกเลิก – {id}", zh: "预订已取消 – {id}", es: "Reserva cancelada – {id}" },
 };
 const BODY: Record<string, Record<string, string>> = {
-  request:   { en: "We have received your booking request. Please message the driver to confirm your trip (within 2 hours).", th: "เราได้รับคำขอจองของคุณแล้ว กรุณาทักคนขับเพื่อยืนยันทริปภายใน 2 ชั่วโมง", zh: "我们已收到您的预订申请。请在2小时内联系司机确认行程。", es: "Hemos recibido tu solicitud. Escribe al conductor para confirmar el viaje (en menos de 2 horas)." },
+  request:   { en: "We have received your booking request. Please message the driver to confirm your trip.", th: "เราได้รับคำขอจองของคุณแล้ว กรุณาทักคนขับเพื่อยืนยันทริป", zh: "我们已收到您的预订申请。请联系司机确认行程。", es: "Hemos recibido tu solicitud. Escribe al conductor para confirmar el viaje." },
   confirmed: { en: "Great news! Your driver has confirmed your trip.", th: "คนขับยืนยันทริปของคุณเรียบร้อยแล้ว", zh: "好消息！司机已确认您的行程。", es: "¡Buenas noticias! El conductor ha confirmado tu viaje." },
   cancelled: { en: "This booking has been cancelled.", th: "การจองนี้ถูกยกเลิกแล้ว", zh: "此预订已取消。", es: "Esta reserva se ha cancelado." },
 };
@@ -100,6 +103,7 @@ Deno.serve(async (req) => {
       if (req_.some((k) => typeof b[k] !== "string" || !b[k].trim())) return json({ error: "errReq" }, 400);
       if (!(b.from in PLACES) || !(b.to in PLACES) || b.from === b.to) return json({ error: "errPick" }, 400);
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(b.email)) return json({ error: "errEmail" }, 400);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date) || b.date < bkkDate(MIN_DAYS_AHEAD)) return json({ error: "errAdvance" }, 400);
       const vehicle = b.vehicle === "van" ? "van" : "sedan";
       const pax = Math.min(vehicle === "van" ? 9 : 3, Math.max(1, Number(b.pax) || 1));
       const k = km(b.from, b.to); // price is recomputed server-side, never trusted from the client
@@ -126,7 +130,8 @@ Deno.serve(async (req) => {
       const p = body.patch ?? {}, upd: any = {};
       let email: "confirmed" | "cancelled" | null = null;
       if (p.contacted === true) { upd.contacted = true; upd.contact_channel = String(p.contactChannel ?? "manual").slice(0, 20); }
-      if (p.status === "cancelled" && row.status !== "cancelled") {
+      // Customers may cancel only while pending; once confirmed it is a deal with the driver (admin cancels).
+      if (p.status === "cancelled" && (row.status === "pending" || (owner && row.status === "confirmed"))) {
         upd.status = "cancelled"; upd.cancelled_at = new Date().toISOString(); upd.cancelled_by = owner ? "admin" : "customer"; email = "cancelled";
       }
       if (owner && p.status === "confirmed" && row.status === "pending") { upd.status = "confirmed"; upd.confirmed_at = new Date().toISOString(); email = "confirmed"; }
@@ -140,12 +145,6 @@ Deno.serve(async (req) => {
       if (!(await isOwner(req))) return json({ error: "Forbidden" }, 403);
       const { data } = await db.from("bookings").select().order("created_at", { ascending: false }).limit(500);
       return json({ bookings: (data ?? []).map(toClient) });
-    }
-    case "sweep": {
-      if (req.headers.get("x-cron-secret") !== Deno.env.get("CRON_SECRET")) return json({ error: "Forbidden" }, 403);
-      const { data } = await db.rpc("auto_cancel_uncontacted");
-      for (const r of data ?? []) await sendEmail("cancelled", r);
-      return json({ cancelled: (data ?? []).length });
     }
     default:
       return json({ error: "Unknown action" }, 400);
