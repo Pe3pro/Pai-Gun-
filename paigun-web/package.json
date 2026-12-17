@@ -1,0 +1,10 @@
+{
+  "name": "paigun-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pai-Gun: mobile-first transfer booking web app (BKK / Pattaya / Ayutthaya)",
+  "scripts": {
+    "start": "npx --yes serve -l 5500 .",
+    "test": "node --test"
+  }
+}

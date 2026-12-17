@@ -1,0 +1,4 @@
+{
+  "deno.enablePaths": ["paigun-web/supabase/functions"],
+  "liveServer.settings.root": "/paigun-web"
+}
