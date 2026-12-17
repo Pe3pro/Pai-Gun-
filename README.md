@@ -19,3 +19,7 @@ See `pai-kan-mai-app/README.md` and `pai-kan-mai-app/supabase/SETUP.md` for setu
 ## Secrets
 
 Never commit service-role keys, Resend/LINE tokens, or payment details. Only the Supabase project URL and publishable key belong in `supabase-config.js`; everything else goes into Supabase Function Secrets.
+
+
+## paigun-web (booking app)
+แอปจองรถตามเดโม่ล่าสุด อยู่ใน [`paigun-web/`](paigun-web/README.md) (โฟลเดอร์ `pai-kan-mai-app/` คือ prototype เดิม เก็บไว้อ้างอิง)
