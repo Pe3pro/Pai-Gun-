@@ -1,6 +1,6 @@
 /*
  * Storage adapters. Same async API for both:
- *   list() get(id, token) create(booking) update(id, patch, token)
+ *   list() get(id, token) lookup(id, email) create(booking) update(id, patch, token)
  * - LocalStore: localStorage (works offline / before Supabase is connected)
  * - SupabaseStore: calls the `booking-api` Edge Function (see supabase/)
  */
@@ -18,6 +18,12 @@
       var rows = this._read();
       for (var i = 0; i < rows.length; i++) if (rows[i].id === id) return Promise.resolve(rows[i]);
       return Promise.resolve(null);
+    },
+    // "Find my booking": booking no. + email (case-insensitive). Only finds bookings made in this browser.
+    lookup: function (id, email) {
+      var e = String(email || '').trim().toLowerCase();
+      var hit = this._read().filter(function (b) { return b.id === id && String(b.email).trim().toLowerCase() === e; })[0];
+      return Promise.resolve(hit || null);
     },
     exists: function (id) { return this._read().some(function (b) { return b.id === id; }); },
     create: function (b) { var rows = this._read(); rows.push(b); this._write(rows); return Promise.resolve(b); },
@@ -61,11 +67,12 @@
   SupabaseStore.prototype.signOut = function () { this.session = null; sessionStorage.removeItem('paigun.admin.session'); };
   SupabaseStore.prototype.list = function () { return this._call('admin_list', {}).then(function (j) { return j.bookings; }); };
   SupabaseStore.prototype.get = function (id, token) { return this._call('get', { id: id, token: token }).then(function (j) { return j.booking; }).catch(function () { return null; }); };
+  SupabaseStore.prototype.lookup = function (id, email) { return this._call('lookup', { id: id, email: email }).then(function (j) { return j.booking; }).catch(function () { return null; }); };
   SupabaseStore.prototype.create = function (b) { return this._call('create', { booking: b }).then(function (j) { return j.booking; }); };
   SupabaseStore.prototype.update = function (id, patch, token) {
     return this._call('update', { id: id, token: token, patch: patch }).then(function (j) { return j.booking; });
   };
 
-  var sb = PG.config.supabase;
+  var sb = PG.config.supabase; // may be filled by js/config.local.js
   PG.store = (sb && sb.url && sb.anonKey) ? new SupabaseStore(sb) : LocalStore;
 })(window.PG = window.PG || {});

@@ -63,8 +63,25 @@
     });
   }
 
+  // Accepts "PG-1234", "pg1234" or "1234".
+  function normalizeId(s) {
+    var m = String(s || '').trim().toUpperCase().match(/^(?:PG)?\s*-?\s*(\d{4,6})$/);
+    return m ? 'PG-' + m[1] : null;
+  }
+  function lookup(idInput, email) {
+    var id = normalizeId(idInput);
+    if (!id) return Promise.reject(new Error('errFindId'));
+    if (!EMAIL_RE.test(String(email || '').trim())) return Promise.reject(new Error('errEmail'));
+    return PG.store.lookup(id, String(email).trim()).then(function (b) {
+      if (!b) throw new Error('errFindNone');
+      return b;
+    });
+  }
+
   var api = {
     validate: validate,
+    normalizeId: normalizeId,
+    lookup: lookup,
     earliestDate: earliestDate,
     create: create,
     markContacted: function (b, channel) {

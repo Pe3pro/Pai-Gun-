@@ -19,6 +19,7 @@
       <a class="brand" href="#/home"><span class="logo">P</span><span>Pai-Gun</span></a>
       <nav class="top-actions">
         <a class="chip-btn" href="#/lang" aria-label="Language"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span id="langCode">EN</span></a>
+        <a class="chip-btn" href="#/find" id="navFind">My booking</a>
         <a class="chip-btn alt" href="#/admin">Admin</a>
       </nav>
     </header>
@@ -29,6 +30,8 @@
   <!-- Order matters: config -> data/logic modules -> UI -->
   <script src="vendor/leaflet/leaflet.js"></script>
   <script src="js/config.js"></script>
+  <!-- Optional, git-ignored: your Supabase url + anon key (copy js/config.local.example.js) -->
+  <script src="js/config.local.js" onerror="void 0"></script>
   <script src="js/i18n.js"></script>
   <script src="js/i18n-map.js"></script>
   <script src="js/places.js"></script>

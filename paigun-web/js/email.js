@@ -11,6 +11,8 @@
     return base + '#/booking/' + encodeURIComponent(b.id) + '?t=' + encodeURIComponent(b.token || '');
   }
 
+  function findUrl() { return location.href.split('#')[0] + '#/find'; }
+
   function build(type, b) {
     var L = b.lang || 'en', t = function (k, v) { return PG.t(k, v, L); };
     var subjKey = { request: 'subjPending', confirmed: 'subjConfirmed', cancelled: 'subjCancelled' }[type];
@@ -32,6 +34,7 @@
       lines.push('', 'LINE: ' + d.lineOaId, 'WhatsApp: +' + d.whatsapp, 'WeChat ID: ' + d.wechatId);
     }
     if (type !== 'cancelled') lines.push('', t('emailCancelLink') + ': ' + manageUrl(b));
+    lines.push('', t('emailFindHint', { id: b.id }) + ' ' + findUrl());
     return { type: type, to: b.email, subject: t(subjKey, { id: b.id }), text: lines.join('\n'), bookingId: b.id, at: new Date().toISOString() };
   }
 
@@ -50,5 +53,5 @@
     return box[box.length - 1] || null;
   }
 
-  PG.email = { build: build, send: send, latestFor: latestFor, manageUrl: manageUrl };
+  PG.email = { build: build, send: send, latestFor: latestFor, manageUrl: manageUrl, findUrl: findUrl };
 })(window.PG = window.PG || {});
