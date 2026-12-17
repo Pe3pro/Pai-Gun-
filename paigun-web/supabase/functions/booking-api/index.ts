@@ -27,12 +27,38 @@ const PLACE_NAMES: Record<string, string> = {
   silom: "Silom", ksr: "Khao San Road", palace: "Grand Palace", icon: "ICONSIAM", jj: "Chatuchak Weekend Market",
   pattaya: "Pattaya (city hotels)", ayut: "Ayutthaya Historical Park",
 };
+// Preset id -> English name; a pinned stop already stores its address label in from_place / to_place.
 const placeName = (id: string) => PLACE_NAMES[id] ?? id;
-function km(a: string, b: string) {
-  const [la1, lo1] = PLACES[a], [la2, lo2] = PLACES[b], r = Math.PI / 180;
-  const h = Math.sin((la2 - la1) * r / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin((lo2 - lo1) * r / 2) ** 2;
+// A stop is a preset id ("bkk") or a map pin { lat, lng, name: { en } } inside Thailand.
+type Stop = { key: string; lat: number; lng: number; label: string; pin: boolean };
+function stop(p: any): Stop | null {
+  if (typeof p === "string" && p in PLACES) return { key: p, lat: PLACES[p][0], lng: PLACES[p][1], label: p, pin: false };
+  if (p && typeof p === "object") {
+    const lat = Number(p.lat), lng = Number(p.lng);
+    if (!(lat >= 5.6 && lat <= 20.5 && lng >= 97.3 && lng <= 105.7)) return null;
+    const label = String(p.name?.en ?? p.label ?? "").trim().slice(0, 200) || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    return { key: label, lat, lng, label, pin: true };
+  }
+  return null;
+}
+function straightKm(a: Stop, b: Stop) {
+  const r = Math.PI / 180;
+  const h = Math.sin((b.lat - a.lat) * r / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((b.lng - a.lng) * r / 2) ** 2;
   return Math.max(3, Math.round(2 * 6371 * Math.asin(Math.sqrt(h)) * 1.35));
 }
+// Road km via OSRM (same service as the web app), falls back to straight line x 1.35.
+const ROUTE_URL = Deno.env.get("ROUTE_URL") ?? "https://router.project-osrm.org/route/v1/driving";
+async function km(a: Stop, b: Stop) {
+  try {
+    const res = await fetch(`${ROUTE_URL}/${a.lng},${a.lat};${b.lng},${b.lat}?overview=false`, { signal: AbortSignal.timeout(4000) });
+    const d = (await res.json())?.routes?.[0]?.distance;
+    if (d > 0) return Math.max(3, Math.round(d / 1000));
+  } catch { /* fall through */ }
+  return straightKm(a, b);
+}
+const samePlace = (a: Stop, b: Stop) => Math.abs(a.lat - b.lat) < 0.0009 && Math.abs(a.lng - b.lng) < 0.0009;
+const POINT_RE = /^[a-z0-9]{1,12}$/;
+const clean = (s: unknown, n: number) => String(s ?? "").trim().slice(0, n);
 function fare(k: number, vehicle: string) {
   let p = k <= 2 ? 60 : 60 + 13 * (k - 2);
   p = Math.max(300, p) * (vehicle === "van" ? 1.3 : 1);
@@ -45,7 +71,10 @@ const bkkDate = (days: number) => new Date(Date.now() + 7 * 3600e3 + days * 8640
 
 // DB row <-> client shape
 const toClient = (r: any) => r && ({
-  id: r.id, token: r.token, from: r.from_place, to: r.to_place, km: r.km, vehicle: r.vehicle, price: r.price_thb,
+  id: r.id, token: r.token, km: r.km,
+  from: r.from_lat != null && !(r.from_place in PLACES) ? { id: "pin", lat: r.from_lat, lng: r.from_lng, name: { en: r.from_place }, area: "" } : r.from_place,
+  to: r.to_lat != null && !(r.to_place in PLACES) ? { id: "pin", lat: r.to_lat, lng: r.to_lng, name: { en: r.to_place }, area: "" } : r.to_place,
+  fromPoint: r.from_point ?? "", toPoint: r.to_point ?? "", fromDetail: r.from_detail ?? "", toDetail: r.to_detail ?? "", vehicle: r.vehicle, price: r.price_thb,
   date: r.travel_date, time: String(r.pickup_time).slice(0, 5), pax: r.pax, name: r.customer_name, email: r.customer_email,
   phone: r.customer_phone, note: r.note, lang: r.lang, status: r.status, contacted: r.contacted, contactChannel: r.contact_channel,
 confirmedAt: r.confirmed_at, cancelledAt: r.cancelled_at, cancelledBy: r.cancelled_by,
@@ -80,7 +109,7 @@ async function sendEmail(type: "request" | "confirmed" | "cancelled", r: any) {
   const driver = { line: Deno.env.get("DRIVER_LINE_OA") ?? "@paigun", wa: Deno.env.get("DRIVER_WHATSAPP") ?? "66800000000", wechat: Deno.env.get("DRIVER_WECHAT") ?? "paigun_driver" };
   const html = `<div style="font-family:sans-serif;max-width:520px">
     <h2 style="color:#1e5b4b">Pai-Gun</h2><p>Hi ${esc(r.customer_name)},</p><p>${BODY[type][L]}</p>
-    <div style="background:#f8f7f1;border-radius:10px;padding:12px"><b>${r.id}</b><br>${esc(placeName(r.from_place))} → ${esc(placeName(r.to_place))}<br>
+    <div style="background:#f8f7f1;border-radius:10px;padding:12px"><b>${r.id}</b><br>${esc(placeName(r.from_place))}${r.from_detail ? ` (${esc(r.from_detail)})` : ""} → ${esc(placeName(r.to_place))}${r.to_detail ? ` (${esc(r.to_detail)})` : ""}<br>
     ${r.travel_date} · ${String(r.pickup_time).slice(0, 5)} · ${r.vehicle} · ${r.pax} pax<br><b>฿${r.price_thb.toLocaleString("en-US")}</b> (pay the driver on the day)</div>
     ${type === "request" ? `<p><a href="https://line.me/R/ti/p/${encodeURIComponent(driver.line)}">LINE</a> · <a href="https://wa.me/${driver.wa}">WhatsApp</a> · WeChat ID: ${driver.wechat}</p>` : ""}
     ${type !== "cancelled" ? `<p><a href="${manage}" style="display:inline-block;background:#1e5b4b;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none">${MANAGE[L]}</a></p>` : ""}
@@ -116,18 +145,23 @@ Deno.serve(async (req) => {
   switch (body.action) {
     case "create": {
       const b = body.booking ?? {};
-      const req_ = ["from", "to", "vehicle", "date", "time", "name", "email", "phone"];
+      const req_ = ["vehicle", "date", "time", "name", "email", "phone"];
       if (req_.some((k) => typeof b[k] !== "string" || !b[k].trim())) return json({ error: "errReq" }, 400);
-      if (!(b.from in PLACES) || !(b.to in PLACES) || b.from === b.to) return json({ error: "errPick" }, 400);
+      const A = stop(b.from), B = stop(b.to);
+      if (!A || !B) return json({ error: "errPick" }, 400);
+      if (samePlace(A, B)) return json({ error: "errSame" }, 400);
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(b.email)) return json({ error: "errEmail" }, 400);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date) || b.date < bkkDate(MIN_DAYS_AHEAD)) return json({ error: "errAdvance" }, 400);
       const vehicle = b.vehicle === "van" ? "van" : "sedan";
       const pax = Math.min(vehicle === "van" ? 9 : 3, Math.max(1, Number(b.pax) || 1));
-      const k = km(b.from, b.to); // price is recomputed server-side, never trusted from the client
+      const k = await km(A, B); // price is recomputed server-side, never trusted from the client
       for (let i = 0; i < 5; i++) {
         const id = `PG-${1000 + Math.floor(Math.random() * 9000)}`;
         const { data, error } = await db.from("bookings").insert({
-          id, from_place: b.from, to_place: b.to, km: k, vehicle, price_thb: fare(k, vehicle), travel_date: b.date, pickup_time: b.time, pax,
+          id, from_place: A.key, to_place: B.key, km: k,
+          from_lat: A.pin ? A.lat : null, from_lng: A.pin ? A.lng : null, to_lat: B.pin ? B.lat : null, to_lng: B.pin ? B.lng : null,
+          from_point: POINT_RE.test(b.fromPoint ?? "") ? b.fromPoint : null, to_point: POINT_RE.test(b.toPoint ?? "") ? b.toPoint : null,
+          from_detail: clean(b.fromDetail, 120) || null, to_detail: clean(b.toDetail, 120) || null, vehicle, price_thb: fare(k, vehicle), travel_date: b.date, pickup_time: b.time, pax,
           customer_name: b.name.trim().slice(0, 120), customer_email: b.email.trim().slice(0, 200), customer_phone: b.phone.trim().slice(0, 40),
           note: (b.note ?? "").slice(0, 1000), lang: ["en", "th", "zh", "es"].includes(b.lang) ? b.lang : "en",
         }).select().single();

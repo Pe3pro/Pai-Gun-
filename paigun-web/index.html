@@ -9,7 +9,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;600;700&family=Noto+Sans+SC:wght@400;500;700&display=swap">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/map.css">
 </head>
 <body>
   <div class="app">
@@ -26,12 +28,16 @@
   </div>
 
   <!-- Order matters: config -> data/logic modules -> UI -->
+  <script src="vendor/leaflet/leaflet.js"></script>
   <script src="js/config.js"></script>
   <!-- Optional, git-ignored: your Supabase url + anon key (copy js/config.local.example.js) -->
   <script src="js/config.local.js" onerror="void 0"></script>
   <script src="js/i18n.js"></script>
+  <script src="js/i18n-map.js"></script>
   <script src="js/places.js"></script>
   <script src="js/pricing.js"></script>
+  <script src="js/geo.js"></script>
+  <script src="js/mapui.js"></script>
   <script src="js/store.js"></script>
   <script src="js/contact.js"></script>
   <script src="js/email.js"></script>

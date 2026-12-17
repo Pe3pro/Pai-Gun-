@@ -1,6 +1,7 @@
 /* UI: hash router + screens. Rendering is plain template strings; all user data goes through esc(). */
 (function (PG) {
-  var $view, draft, ui = { showEmail: false, copied: false, adminFilter: 'all' };
+  var $view, draft, ui = { showEmail: false, copied: false, adminFilter: 'all', pin: null, results: [], searching: false };
+  var picker = null, searchTimer = null, searchSeq = 0;
   var t = function (k, v) { return PG.t(k, v); };
   var baht = function (n) { return PG.pricing.baht(n); };
 
@@ -11,7 +12,7 @@
   }
   function tomorrow() { return PG.booking.earliestDate(); }
   function freshDraft() {
-    return { from: null, to: null, target: 'from', q: '', vehicle: 'sedan', date: tomorrow(), time: '09:00', pax: 2, name: '', email: '', phone: '', note: '', err: '' };
+    return { from: null, to: null, fromPoint: '', toPoint: '', fromDetail: '', toDetail: '', km: null, kmSource: '', target: 'from', q: '', vehicle: 'sedan', date: tomorrow(), time: '09:00', pax: 2, name: '', email: '', phone: '', note: '', err: '' };
   }
 
   /* ---------- persistence of small UI bits ---------- */
@@ -28,6 +29,7 @@
     temple: '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 2v3M9 9l3-4 3 4M7 13l5-4 5 4M5 17l7-4 7 4M4 21h16M6 21v-4M18 21v-4M10 21v-3h4v3"/></svg>',
     city: '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 21h18M5 21V8l5-3v16M10 21V3l9 4v14M13 9h3M13 13h3M13 17h3M7 11h1M7 15h1"/></svg>',
     chat: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+    locate: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
     mail: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>'
   };
 
@@ -42,6 +44,7 @@
   function go(path) { if (location.hash === '#/' + path) render(); else location.hash = '#/' + path; }
 
   function render() {
+    if (PG.mapui) PG.mapui.destroy();
     var r = parseHash();
     if (!PG.lang && r.name !== 'booking' && r.name !== 'admin' && r.name !== 'find') r.name = 'lang';
     if (!r.name) r.name = 'home';
@@ -57,7 +60,13 @@
       out.then(function (html) { $view.innerHTML = html; afterRender(r); });
     } else { $view.innerHTML = out; afterRender(r); }
   }
-  function afterRender() { window.scrollTo(0, 0); var h = $view.querySelector('h1,h2'); if (h) h.setAttribute('tabindex', '-1'); }
+  function afterRender(r) {
+    window.scrollTo(0, 0); var h = $view.querySelector('h1,h2'); if (h) h.setAttribute('tabindex', '-1');
+    picker = null;
+    if (r && r.name === 'pick') mountPicker();
+    else if (r && r.name === 'quote' && ui.route) PG.mapui.route(document.getElementById('routeMap'), draft.from, draft.to, ui.route.line);
+    else PG.mapui.destroy();
+  }
 
   /* ---------- screens ---------- */
   var SCREENS = {};
@@ -100,36 +109,126 @@
 
   function placeList() {
     var q = draft.q.toLowerCase();
-    return PG.places.filter(function (p) {
+    var presets = PG.places.filter(function (p) {
       var hay = [p.name.en, p.name.th, p.name.zh, p.name.es, p.area].join(' ').toLowerCase();
       return !q || hay.indexOf(q) >= 0;
     }).map(function (p) {
       return '<button class="place-row" data-action="choosePlace" data-id="' + p.id + '">' + ICON.pin +
         '<span class="route-text"><span class="strong">' + esc(PG.placeName(p, PG.lang)) + '</span><span class="small muted">' + esc(p.area) + '</span></span></button>';
     }).join('');
+    var online = ui.results.map(function (r, i) {
+      return '<button class="place-row" data-action="flyTo" data-i="' + i + '">' + ICON.pin +
+        '<span class="route-text"><span class="strong">' + esc(r.name) + '</span><span class="small muted">' + esc(r.area) + '</span></span></button>';
+    }).join('');
+    var html = '';
+    if (q.length >= 3) {
+      html += '<p class="label list-head">' + t('searchResults') + '</p>' +
+        (online || '<p class="small muted">' + (ui.searching ? t('searching') : t('noResults')) + '</p>');
+    }
+    if (presets) html += '<p class="label list-head">' + t('presetPlaces') + '</p>' + presets;
+    return html;
+  }
+  function pinBar() {
+    var p = ui.pin;
+    var label = !p ? '' : (p.loading ? t('locating') : (p.label || (p.lat.toFixed(5) + ', ' + p.lng.toFixed(5))));
+    return '<span class="route-text"><span class="small muted">' + t('pinned') + '</span><span class="strong pin-label">' + esc(label || t('mapHint')) + '</span></span>' +
+      '<button class="btn btn-sm pin-use" data-action="usePin"' + (p && !p.loading ? '' : ' disabled') + '>' + t('useThisPin') + '</button>';
+  }
+  function refreshPick() {
+    var list = document.getElementById('placeList'), bar = document.getElementById('pinBar');
+    if (list) list.innerHTML = placeList();
+    if (bar) bar.innerHTML = pinBar();
+  }
+  function mountPicker() {
+    var el = document.getElementById('pickMap');
+    if (!el || !PG.mapui.ready()) { if (el) el.outerHTML = '<p class="small muted">' + t('mapOff') + '</p>'; return; }
+    var cur = PG.place(draft[draft.target]) || PG.place(draft[draft.target === 'from' ? 'to' : 'from']);
+    ui.pin = cur && PG.isPin(draft[draft.target]) ? { lat: cur.lat, lng: cur.lng, label: PG.placeName(cur, PG.lang), area: cur.area } : null;
+    picker = PG.mapui.picker(el, cur, onPinMove);
+    refreshPick();
+  }
+  function onPinMove(c) {
+    var p = ui.pin;
+    // Moving less than ~25 m after choosing a search result keeps that result's name.
+    if (p && p.fixed && Math.abs(p.lat - c.lat) < 0.00025 && Math.abs(p.lng - c.lng) < 0.00025) return;
+    var seq = ++searchSeq;
+    ui.pin = { lat: c.lat, lng: c.lng, label: '', area: '', loading: true };
+    refreshPick();
+    PG.geo.reverse(c.lat, c.lng).then(function (label) {
+      if (seq !== searchSeq || !ui.pin) return;
+      ui.pin.label = label; ui.pin.loading = false; refreshPick();
+    });
+  }
+  function runSearch() {
+    clearTimeout(searchTimer);
+    var q = draft.q.trim();
+    if (q.length < 3) { ui.results = []; ui.searching = false; return refreshPick(); }
+    ui.searching = true; refreshPick();
+    searchTimer = setTimeout(function () {
+      var near = picker ? picker.center() : null, seq = ++searchSeq;
+      PG.geo.search(q, near).then(function (rows) {
+        if (seq !== searchSeq) return;
+        ui.results = rows; ui.searching = false; refreshPick();
+      });
+    }, 350);
   }
   SCREENS.pick = function (r) {
     draft.target = r.arg === 'to' ? 'to' : 'from';
     return '<section class="pad stack">' + back('home') +
       '<h2>' + (draft.target === 'from' ? t('pickFrom') : t('pickTo')) + '</h2>' +
       '<label class="field"><span class="small muted">' + t('search') + '</span>' +
-      '<input class="input" data-field="q" value="' + esc(draft.q) + '" placeholder="' + t('search') + '" autocomplete="off"></label>' +
+      '<input class="input" type="search" data-field="q" value="' + esc(draft.q) + '" placeholder="' + esc(t('searchPh')) + '" autocomplete="off"></label>' +
+      '<div class="map-wrap"><div id="pickMap" class="map" role="application" aria-label="' + esc(t('mapHint')) + '"></div>' +
+        '<span class="map-pin ' + (draft.target === 'to' ? 'map-pin-to' : '') + '" aria-hidden="true"></span>' +
+        '<button class="map-locate" data-action="locate" aria-label="' + esc(t('myLocation')) + '" title="' + esc(t('myLocation')) + '">' + ICON.locate + '</button></div>' +
+      '<div id="pinBar" class="pin-bar" aria-live="polite"></div>' +
+      (ui.pinErr ? '<p class="err" role="alert">' + t(ui.pinErr) + '</p>' : '') +
       '<div id="placeList">' + placeList() + '</div></section>';
   };
 
+  function pointChooser(which) {
+    var pts = PG.pointsFor(draft[which], which), cur = draft[which + 'Point'];
+    var html = '<div class="stack-xs">';
+    if (pts.length) {
+      html += '<span class="label">' + t(which === 'from' ? 'pickupPoint' : 'dropoffPoint') + '</span><div class="points">' +
+        pts.map(function (p) {
+          var on = p.id === cur;
+          return '<button class="point' + (on ? ' on' : '') + '" data-action="pointPick" data-which="' + which + '" data-pid="' + p.id + '" aria-pressed="' + on + '">' + esc(p.label[PG.lang] || p.label.en) + '</button>';
+        }).join('') + '</div>';
+      var src = pts.filter(function (p) { return p.id === cur; })[0];
+      src = src && PG.pointSources[src.src];
+      if (src) html += '<span class="small muted">' + t('pointSrc') + ': <a href="' + esc(src.url) + '" target="_blank" rel="noopener">' + esc(src.name) + '</a></span>';
+    }
+    html += '<label class="field"><span class="small muted">' + t(which === 'from' ? 'pickupDetail' : 'dropoffDetail') + '</span>' +
+      '<input class="input" data-field="' + which + 'Detail" maxlength="120" value="' + esc(draft[which + 'Detail']) + '" placeholder="' + esc(t('detailPh')) + '"></label></div>';
+    return html;
+  }
+
   SCREENS.quote = function () {
     var A = PG.place(draft.from), B = PG.place(draft.to);
-    if (!A || !B || draft.from === draft.to) { setTimeout(function () { go('home'); }); return ''; }
-    var km = PG.pricing.estimateKm(A, B), price = PG.pricing.fare(km, draft.vehicle);
+    if (!A || !B || PG.samePlace(draft.from, draft.to)) { setTimeout(function () { go('home'); }); return ''; }
+    return PG.geo.route(A, B).then(function (rt) {
+      ui.route = rt;
+      draft.km = rt.km; draft.kmSource = rt.source; saveDraft();
+      return quoteHtml(A, B, rt);
+    });
+  };
+  function quoteHtml(A, B, rt) {
+    var km = rt.km, price = PG.pricing.fare(km, draft.vehicle);
     var veh = ['sedan', 'van'].map(function (v) {
       return '<button class="vehicle' + (draft.vehicle === v ? ' selected' : '') + '" data-action="vehicle" data-v="' + v + '" aria-pressed="' + (draft.vehicle === v) + '">' +
         '<span class="route-text"><span class="strong">' + t(v) + '</span><span class="small muted">' + t(v + 'Sub') + '</span></span>' +
         '<span class="strong">' + baht(PG.pricing.fare(km, v)) + '</span></button>';
     }).join('');
+    var dist = rt.source === 'road'
+      ? t('roadKm') + ': ' + km + ' km' + (rt.minutes ? ' · ' + t('mins', { n: rt.minutes }) : '')
+      : t('estKm') + ': ' + t('approx') + ' ' + km + ' km';
     return '<section class="pad stack">' + back('home') + '<h2>' + t('tripDetails') + '</h2>' +
       '<div class="card stack-sm"><div class="row"><span class="dot"></span><span class="strong">' + esc(PG.placeName(A, PG.lang)) + '</span></div>' +
       '<div class="row"><span class="dot dot-to"></span><span class="strong">' + esc(PG.placeName(B, PG.lang)) + '</span></div>' +
-      '<div class="small muted">' + t('distance') + ': ' + t('approx') + ' ' + km + ' km</div></div>' +
+      '<div id="routeMap" class="map map-sm" aria-hidden="true"></div>' +
+      '<div class="small muted">' + dist + '</div></div>' +
+      pointChooser('from') + pointChooser('to') +
       '<div class="stack-sm"><span class="label">' + t('vehicle') + '</span>' + veh + '</div>' +
       '<div class="grid2"><label class="field"><span class="label">' + t('date') + '</span><input class="input" type="date" data-field="date" min="' + PG.booking.earliestDate() + '" value="' + esc(draft.date) + '"><span class="small muted">' + t('dateHint') + '</span></label>' +
       '<label class="field"><span class="label">' + t('time') + '</span><input class="input" type="time" data-field="time" value="' + esc(draft.time) + '"></label></div>' +
@@ -140,12 +239,12 @@
         '<p class="small muted">' + t('rate') + '</p><p class="note-warn">' + t('priceNote') + '</p></div>' +
       (draft.err ? '<p class="err" role="alert">' + t(draft.err) + '</p>' : '') +
       '<button class="btn" data-action="toForm">' + t('next') + ' · ' + baht(price) + '</button></section>';
-  };
+  }
 
   SCREENS.form = function () {
     var A = PG.place(draft.from), B = PG.place(draft.to);
     if (!A || !B) { setTimeout(function () { go('home'); }); return ''; }
-    var price = PG.pricing.fare(PG.pricing.estimateKm(A, B), draft.vehicle);
+    var price = PG.pricing.fare(draft.km || PG.pricing.estimateKm(A, B), draft.vehicle);
     function field(key, type, ac, ph) {
       return '<label class="field"><span class="label">' + t(key) + '</span><input class="input" type="' + type + '" data-field="' + key + '"' +
         (ac ? ' autocomplete="' + ac + '"' : '') + (ph ? ' placeholder="' + esc(t(ph)) + '"' : '') + ' value="' + esc(draft[key]) + '"></label>';
@@ -153,7 +252,7 @@
     return '<section class="pad stack">' + back('quote') + '<h2>' + t('yourInfo') + '</h2><p class="small muted">' + t('emailHint') + '</p>' +
       '<form id="bookForm" class="stack" novalidate>' +
       field('name', 'text', 'name') + field('email', 'email', 'email') + field('phone', 'tel', 'tel') + field('note', 'text', '', 'notePh') +
-      '<div class="card small stack-xs"><span class="strong">' + esc(PG.placeName(A, PG.lang)) + ' → ' + esc(PG.placeName(B, PG.lang)) + '</span>' +
+      '<div class="card small stack-xs"><span class="strong">' + esc(PG.stopText(draft, 'from', PG.lang)) + ' → ' + esc(PG.stopText(draft, 'to', PG.lang)) + '</span>' +
       '<span class="muted">' + esc(draft.date) + ' · ' + esc(draft.time) + ' · ' + t(draft.vehicle) + ' · ' + draft.pax + ' ' + t('pax') + '</span>' +
       '<span class="strong green">' + baht(price) + ' · ' + t('payDay') + '</span></div>' +
       (draft.err ? '<p class="err" role="alert">' + t(draft.err) + '</p>' : '') +
@@ -193,7 +292,7 @@
       }
 
       html += '<div class="card stack-sm"><h3>' + t('summary') + '</h3>' +
-        [[t('from'), PG.placeName(b.from, L)], [t('to'), PG.placeName(b.to, L)], [t('date'), b.date + ' · ' + b.time],
+        [[t('from'), PG.stopText(b, 'from', L)], [t('to'), PG.stopText(b, 'to', L)], [t('date'), b.date + ' · ' + b.time],
          [t('vehicle'), t(b.vehicle) + ' · ' + b.pax + ' ' + t('pax')], [t('name2'), b.name], [t('total'), baht(b.price) + ' (' + t('payDay') + ')']]
           .map(function (row) { return '<div class="row between"><span class="muted">' + esc(row[0]) + '</span><span class="strong right">' + esc(row[1]) + '</span></div>'; }).join('') +
         '</div>';
@@ -247,7 +346,8 @@
         var s = ST[b.status] || ST.pending, due = PG.booking.reconfirmDue(b);
         return '<article class="admin-card">' +
           '<div class="row between"><span class="booking-id">' + esc(b.id) + '</span><span class="pill ' + s.cls + '">' + t(s.label) + '</span></div>' +
-          '<span class="strong">' + esc(PG.placeName(b.from, PG.lang)) + ' → ' + esc(PG.placeName(b.to, PG.lang)) + '</span>' +
+          '<span class="strong">' + esc(PG.stopText(b, 'from', PG.lang)) + ' → ' + esc(PG.stopText(b, 'to', PG.lang)) + '</span>' +
+          (PG.isPin(b.from) || PG.isPin(b.to) ? '<span class="small">' + [['from', b.from], ['to', b.to]].filter(function (x) { return PG.isPin(x[1]); }).map(function (x) { return '<a href="https://www.google.com/maps/search/?api=1&query=' + x[1].lat + ',' + x[1].lng + '" target="_blank" rel="noopener">📍 ' + t(x[0]) + '</a>'; }).join(' · ') + '</span>' : '') +
           '<span class="muted">' + esc(b.date) + ' · ' + esc(b.time) + ' · ' + t(b.vehicle) + ' · ' + b.pax + ' pax · ' + baht(b.price) + ' · ' + b.km + ' km</span>' +
           '<span class="muted">' + esc(b.name) + ' · <a href="tel:' + esc(b.phone) + '">' + esc(b.phone) + '</a> · ' + esc(b.email) + ' · ' + esc((b.lang || '').toUpperCase()) + '</span>' +
           (b.note ? '<span class="muted">“' + esc(b.note) + '”</span>' : '') +
@@ -273,23 +373,51 @@
     if (!silent) go('home');
   }
 
+  /* ---------- choosing stops ---------- */
+  // Set pickup ('from') or drop-off ('to'): a preset id or a pin object. Resets the exact point to the first listed one.
+  function setStop(which, place) {
+    draft[which] = place;
+    var pts = PG.pointsFor(place, which);
+    draft[which + 'Point'] = pts.length ? pts[0].id : '';
+    draft[which + 'Detail'] = '';
+    draft.km = null; draft.err = ''; ui.route = null;
+    saveDraft();
+  }
+  function afterChoose() {
+    draft.q = ''; ui.results = []; ui.pin = null;
+    if (draft.from && draft.to && !PG.samePlace(draft.from, draft.to)) return go('quote');
+    if (draft.target === 'from' && !draft.to) return go('pick/to');
+    go('home');
+  }
+
   /* ---------- actions ---------- */
   var ACTIONS = {
     setLang: function (el) { setLang(el.dataset.lang); },
     go: function (el) { draft.err = ''; go(el.dataset.to); },
     pick: function (el) { draft.q = ''; draft.err = ''; go('pick/' + el.dataset.target); },
-    choosePlace: function (el) {
-      var id = el.dataset.id; draft[draft.target] = id; draft.err = ''; saveDraft();
-      if (draft.from && draft.to && draft.from !== draft.to) return go('quote');
-      if (draft.target === 'from' && !draft.to) { draft.q = ''; return go('pick/to'); }
-      go('home');
+    choosePlace: function (el) { setStop(draft.target, el.dataset.id); afterChoose(); },
+    flyTo: function (el) {
+      var r = ui.results[+el.dataset.i]; if (!r) return;
+      ui.pin = { lat: r.lat, lng: r.lng, label: r.name, area: r.area, fixed: true };
+      if (picker) picker.flyTo(r.lat, r.lng); else refreshPick();
+      refreshPick();
+      var map = document.getElementById('pickMap'); if (map) map.scrollIntoView({ block: 'center', behavior: 'smooth' });
     },
+    locate: function () { if (picker) picker.locate(function () { ui.pinErr = 'locErr'; render(); }); },
+    usePin: function () {
+      var p = ui.pin; if (!p || p.loading) return;
+      if (!PG.geo.inService(p.lat, p.lng)) { ui.pinErr = 'outOfArea'; return render(); }
+      ui.pinErr = '';
+      setStop(draft.target, PG.makePin(p.lat, p.lng, p.label, p.area));
+      afterChoose();
+    },
+    pointPick: function (el) { var k = el.dataset.which + 'Point'; draft[k] = draft[k] === el.dataset.pid ? '' : el.dataset.pid; saveDraft(); render(); },
     seePrice: function () {
       if (!draft.from || !draft.to) { draft.err = 'errPick'; return render(); }
-      if (draft.from === draft.to) { draft.err = 'errSame'; return render(); }
+      if (PG.samePlace(draft.from, draft.to)) { draft.err = 'errSame'; return render(); }
       draft.err = ''; go('quote');
     },
-    popular: function (el) { var r = PG.popularTrips[+el.dataset.i]; draft.from = r[0]; draft.to = r[1]; draft.err = ''; saveDraft(); go('quote'); },
+    popular: function (el) { var r = PG.popularTrips[+el.dataset.i]; setStop('from', r[0]); setStop('to', r[1]); draft.err = ''; saveDraft(); go('quote'); },
     vehicle: function (el) {
       draft.vehicle = el.dataset.v;
       var max = PG.config.pricing.vehicles[draft.vehicle].maxPax; if (draft.pax > max) draft.pax = max;
@@ -344,7 +472,7 @@
     var f = e.target.dataset.field;
     if (!f || draft[f] === e.target.value) return; // 'change' after 'input': nothing new
     draft[f] = e.target.value; saveDraft();
-    if (f === 'q') document.getElementById('placeList').innerHTML = placeList();
+    if (f === 'q') runSearch();
   }
   function onSubmit(e) {
     e.preventDefault();
@@ -390,7 +518,7 @@
     document.addEventListener('input', onInput);
     document.addEventListener('change', onInput);
     document.addEventListener('submit', onSubmit);
-    window.addEventListener('hashchange', function () { ui.copied = false; render(); });
+    window.addEventListener('hashchange', function () { ui.copied = false; ui.pinErr = ''; render(); });
     if (PG.store.mode === 'local') document.getElementById('modeBanner').hidden = false;
     if (draft.date < PG.booking.earliestDate()) draft.date = PG.booking.earliestDate(); // stale saved draft
     render();

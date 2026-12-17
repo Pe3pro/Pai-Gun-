@@ -1,13 +1,17 @@
 /* Driver contact: prefilled chat messages + deep links (LINE / WeChat / WhatsApp). */
 (function (PG) {
+  function mapLink(p) { return 'https://www.google.com/maps/search/?api=1&query=' + p.lat + ',' + p.lng; }
+
   // Message the customer sends to the driver. Kept in English so any driver can read it.
   function driverMessage(b) {
     return [
       'Hi! I booked on ' + PG.config.brand + '.',
       'Booking: ' + b.id,
       'Date: ' + b.date + ' ' + b.time,
-      'From: ' + PG.placeName(b.from, 'en'),
-      'To: ' + PG.placeName(b.to, 'en'),
+      'From: ' + PG.stopText(b, 'from', 'en'),
+      PG.isPin(b.from) ? 'Pickup pin: ' + mapLink(b.from) : null,
+      'To: ' + PG.stopText(b, 'to', 'en'),
+      PG.isPin(b.to) ? 'Drop-off pin: ' + mapLink(b.to) : null,
       'Vehicle: ' + (b.vehicle === 'van' ? 'Van' : 'Sedan') + ', ' + b.pax + ' pax',
       'Price: ' + PG.pricing.baht(b.price) + ' (pay on the day)',
       'Name: ' + b.name + ' / ' + b.phone,
@@ -21,7 +25,7 @@
     return [
       'Hi ' + b.name + ', this is your ' + PG.config.brand + ' driver.',
       'Reminder for tomorrow: ' + b.id,
-      b.date + ' ' + b.time + ' · ' + PG.placeName(b.from, 'en') + ' → ' + PG.placeName(b.to, 'en'),
+      b.date + ' ' + b.time + ' · ' + PG.stopText(b, 'from', 'en') + ' → ' + PG.stopText(b, 'to', 'en'),
       'Price: ' + PG.pricing.baht(b.price) + ' (cash or PromptPay).',
       'Please reply "OK" to reconfirm. Thank you!'
     ].join('\n');
