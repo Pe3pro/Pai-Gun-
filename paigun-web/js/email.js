@@ -21,7 +21,7 @@
       t(bodyKey),
       '',
       b.id,
-      PG.placeName(b.from, L) + ' → ' + PG.placeName(b.to, L),
+      PG.stopText(b, 'from', L) + ' → ' + PG.stopText(b, 'to', L),
       b.date + ' · ' + b.time + ' · ' + t(b.vehicle) + ' · ' + b.pax + ' ' + t('pax'),
       PG.pricing.baht(b.price) + ' · ' + t('payDay'),
       '',

@@ -25,6 +25,18 @@
       wechatId: 'paigun_driver',
       whatsapp: '66800000000'       // international format, digits only
     },
+    // Map pin picker (free OpenStreetMap stack, no API key). See MAPS.md for limits and the Google Maps option.
+    maps: {
+      tileUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      tileAttribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+      searchUrl: 'https://photon.komoot.io/api/',
+      reverseUrl: 'https://photon.komoot.io/reverse',
+      routeUrl: 'https://router.project-osrm.org/route/v1/driving',
+      bbox: [97.3, 5.6, 105.7, 20.5],   // Thailand [minLng, minLat, maxLng, maxLat]
+      center: [13.7466, 100.5393],      // Bangkok
+      zoom: 12,
+      timeoutMs: 5000
+    },
     // Demo-only admin PIN for the localStorage mode. Real admin uses Supabase Auth.
     adminPin: '1234',
     // Fill these to switch from localStorage to Supabase (see supabase/README.md)

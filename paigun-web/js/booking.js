@@ -29,7 +29,7 @@
   // Returns an i18n error key, or null if valid.
   function validate(d, now) {
     if (!d.from || !d.to) return 'errPick';
-    if (d.from === d.to) return 'errSame';
+    if (PG.samePlace(d.from, d.to)) return 'errSame';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') || d.date < earliestDate(now)) return 'errAdvance';
     if (!d.name.trim() || !d.email.trim() || !d.phone.trim()) return 'errReq';
     if (!EMAIL_RE.test(d.email.trim())) return 'errEmail';
@@ -39,11 +39,15 @@
   function create(d) {
     var err = validate(d);
     if (err) return Promise.reject(new Error(err));
-    var q = PG.pricing.quote(PG.place(d.from), PG.place(d.to), d.vehicle);
+    // Road km from the map route when we have it, else the straight-line estimate. (Supabase recomputes server-side.)
+    var km = d.km > 0 ? Math.round(d.km) : PG.pricing.estimateKm(PG.place(d.from), PG.place(d.to));
+    var q = { km: km, price: PG.pricing.fare(km, d.vehicle) };
     var now = new Date();
     var b = {
       id: randomId(), token: randomToken(),
-      from: d.from, to: d.to, km: q.km, vehicle: d.vehicle, price: q.price,
+      from: d.from, to: d.to, km: q.km,
+      fromPoint: d.fromPoint || '', toPoint: d.toPoint || '',
+      fromDetail: (d.fromDetail || '').trim().slice(0, 120), toDetail: (d.toDetail || '').trim().slice(0, 120), vehicle: d.vehicle, price: q.price,
       date: d.date, time: d.time, pax: d.pax,
       name: d.name.trim(), email: d.email.trim(), phone: d.phone.trim(), note: (d.note || '').trim(),
       lang: PG.lang, status: 'pending', contacted: false, contactChannel: null,

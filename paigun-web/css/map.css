@@ -1,0 +1,27 @@
+/* Map pin picker + exact pickup points. Uses theme variables from styles.css so a new colour theme carries over. */
+.map-wrap{position:relative;border-radius:16px;overflow:hidden;border:1px solid var(--line2,#d6dbd0)}
+.map{height:280px;width:100%;background:var(--cream,#f8f7f1)}
+.map-sm{height:170px;border-radius:12px;overflow:hidden;margin:4px 0}
+.leaflet-container{font:inherit}
+.leaflet-control-attribution{font-size:10px}
+/* Fixed centre pin: the tip sits exactly on the map centre */
+.map-pin{position:absolute;left:50%;top:50%;width:30px;height:42px;margin:-42px 0 0 -15px;z-index:500;pointer-events:none;
+  background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 42'%3E%3Cpath d='M15 41C15 41 2 26 2 15a13 13 0 0 1 26 0c0 11-13 26-13 26z' fill='%231e5b4b' stroke='%23fff' stroke-width='2'/%3E%3Ccircle cx='15' cy='15' r='5' fill='%23fff'/%3E%3C/svg%3E");
+  filter:drop-shadow(0 2px 3px rgba(0,0,0,.3))}
+.map-pin-to{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 42'%3E%3Cpath d='M15 41C15 41 2 26 2 15a13 13 0 0 1 26 0c0 11-13 26-13 26z' fill='%23ec8f57' stroke='%23fff' stroke-width='2'/%3E%3Ccircle cx='15' cy='15' r='5' fill='%23fff'/%3E%3C/svg%3E")}
+.map-locate{position:absolute;right:10px;bottom:22px;z-index:600;width:44px;height:44px;border-radius:50%;border:1px solid var(--line2,#d6dbd0);background:#fff;display:grid;place-items:center;box-shadow:0 2px 6px rgba(0,0,0,.15)}
+.pin-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line,#eceee8);border-radius:14px;padding:10px 12px;background:#fff}
+.pin-bar .route-text{min-width:0}
+.pin-label{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pin-use{flex:none;width:auto;padding:0 14px}
+.pin-use[disabled]{opacity:.5;cursor:default}
+.list-head{margin:14px 0 2px}
+.pg-dot{border-radius:50%;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.pg-dot-from{background:var(--green,#1e5b4b)}
+.pg-dot-to{background:var(--orange,#ec8f57)}
+.pg-route{stroke:var(--green,#1e5b4b)}
+.pg-route-guess{stroke:var(--muted,#5d6f68)}
+.points{display:flex;flex-direction:column;gap:6px}
+.point{text-align:left;border:1.5px solid var(--line2,#d6dbd0);background:#fff;border-radius:12px;padding:10px 12px;min-height:44px;font-size:14px;line-height:1.35}
+.point.on{border-color:var(--green,#1e5b4b);background:var(--cream,#f8f7f1);font-weight:600}
+.card .row.between > span.muted:first-child{flex:none;white-space:nowrap}
