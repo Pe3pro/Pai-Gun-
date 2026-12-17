@@ -1,0 +1,6 @@
+# Minimal Supabase CLI config so the deploy workflow can `link`, `db push` and deploy functions.
+project_id = "paigun"
+
+[functions.booking-api]
+# Guests call the function with the anon key; owner actions check the JWT inside the function.
+verify_jwt = false

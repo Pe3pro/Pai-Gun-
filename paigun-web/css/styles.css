@@ -122,3 +122,4 @@ body[data-screen="lang"] .topbar{display:none}
   .app{margin:24px auto;min-height:calc(100vh - 48px);border-radius:24px;overflow:clip}
 }
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+.brand,.top-actions .chip-btn{white-space:nowrap}
